@@ -1,6 +1,9 @@
-from flask import Flask,jsonify, request
+from flask import Flask,jsonify, request,session
 import os 
 from dotenv import load_dotenv
+
+#encriptar contraseñas
+from werkzeug.security import generate_password_hash, check_password_hash
 
 #importar db y tablas
 from models import db, Tarea, Usuario
@@ -27,10 +30,18 @@ migrate=Migrate(app, db)
 @app.route("/api/tareas")
 def obtener_tareas():
     try:
-        tareas=Tarea.query.all()
+        #obtener el id de usuario en session
+        usuario_id=session.get('usuario_id')
+        
+        #listar todas las tareas:
+        #tareas=Tarea.query.all()
+
+        #listar solo las tareas del usuario logueado
+        tareas=Tarea.query.filter_by(usuario_id=usuario_id).all()
+
         return jsonify({
             'ok':True,
-            'data':[tarea.to_dict() for tarea in tareas]
+            'data':[tarea.to_dict(True) for tarea in tareas]
         })
 
     except Exception as e:
@@ -59,8 +70,16 @@ def crear_tarea():
         if not payload.get('titulo'):
             return jsonify({'ok':False, 'message':'El campo titulo es requerido'}),400
         
-        nueva_tarea=Tarea(titulo=payload['titulo'],
-                          descripcion=payload.get('descripcion'))
+        #si no hay un id de usuario
+        if not payload.get('usuario_id'):
+            return jsonify({'ok':False, 'message':'La tarea debe estar asociada a un usuario'}),400
+        
+        nueva_tarea=Tarea(
+            titulo=payload['titulo'],
+            descripcion=payload.get('descripcion'),
+            categoria=payload.get('categoria',''),
+            usuario_id=payload['usuario_id']
+            )
 
         db.session.add(nueva_tarea)
         db.session.commit()
@@ -135,17 +154,53 @@ def registro():
         if usuario_existente:
             return jsonify({'ok':False, 'message':'El email ya está registrado'}),400   
         
+        #encriptar la contraseña antes de guardarla
+        password_hash=generate_password_hash(payload.get('password'))
+
         #si no llego a los if anteriores, crear el usuario
         nuevo_usuario=Usuario(
             nombre=payload.get('nombre'),
             email=payload.get('email'),
-            password=payload.get('password')
+            password=password_hash
         )
 
         db.session.add(nuevo_usuario)
         db.session.commit()
         return jsonify({'ok':True, 'message':'Usuario registrado','data':nuevo_usuario.to_dict()}),201
         
+    except Exception as e:
+        return jsonify({'ok':False, 'message':str(e)}),500
+
+
+#login de usuarios
+@app.route("/api/auth/login", methods=['POST'])
+def login():
+    try:
+        payload=request.get_json()
+        email=payload.get('email')
+        password=payload.get('password')
+
+        #validar que el campo email este presente
+        if not payload.get('email'):
+            return jsonify({'ok':False, 'message':'El campo email es requerido'}),400
+        
+        #validar que el campo password este presente
+        if not payload.get('password'):
+            return jsonify({'ok':False, 'message':'El campo password es requerido'}),400
+        
+        #validar que el email esté registrado
+        usuario=Usuario.query.filter_by(email=payload.get('email')).first()
+        
+        if not usuario or not check_password_hash(usuario.password, payload.get('password')):
+            return jsonify({'ok':False, 'message':'Email o contraseña incorrectos'}),401
+        
+        #guardar el id del usuario en la sesión
+        session['usuario_id']=usuario.id
+        session['usuario_email']=usuario.email
+        
+        #si no llego a los if anteriores, login exitoso
+        return jsonify({'ok':True, 'message':'Login exitoso','data':usuario.to_dict(True)})
+
     except Exception as e:
         return jsonify({'ok':False, 'message':str(e)}),500
 
