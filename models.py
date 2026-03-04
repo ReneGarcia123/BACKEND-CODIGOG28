@@ -2,9 +2,8 @@
 
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime
+from extensions import db
 
-#instancia de la base de datos
-db=SQLAlchemy()
 
 class Usuario(db.Model):
     #nombrar a la tabla
