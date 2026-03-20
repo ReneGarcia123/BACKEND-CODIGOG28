@@ -1,25 +1,219 @@
-from flask import Flask
-from config import config
-from extensions import db, migrate, jwt
-from routes import auth_bp, tareas_bp
+from flask import Flask,jsonify, request
+import os 
+from dotenv import load_dotenv
 
+#importar db y tablas
+from models import db, Tarea, Usuario
 
-def create_app(config_name="default"):
-    #__name__= clase principal __main__
-    app=Flask(__name__)
+#importar FLASK-MIGRATE
+from flask_migrate import Migrate
 
-    #cargar la configuración
-    app.config.from_object(config[config_name])
-    db.init_app(app)
-    migrate.init_app(app, db)
-    jwt.init_app(app)
+#cargar variables de entorno
+load_dotenv()
+
+#__name__= clase principal __main__
+app=Flask(__name__)
+
+#configurar la base de datos
+app.config['SQLALCHEMY_DATABASE_URI']=os.getenv('DATABASE_URL')
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS']=False
+app.config['SECRET_KEY']=os.getenv('SECRET_KEY')
+db.init_app(app)
+
+#instanciar migrate
+migrate=Migrate(app, db)
+
+#ver tareas
+@app.route("/api/tareas")
+def obtener_tareas():
+    try:
+        tareas=Tarea.query.all()
+        return jsonify({
+            'ok':True,
+            'data':[tarea.to_dict() for tarea in tareas]
+        })
+
+    except Exception as e:
+        return jsonify({'ok':False, 'message':str(e)}),500
+
+#ver una tarea
+@app.route("/api/tareas/<int:id>")
+def obtener_tarea(id):
+    try:
+        tarea=Tarea.query.get(id)
+        if tarea:
+            return jsonify({'ok':True, 'data':tarea.to_dict()})
+        else:
+            return jsonify({'ok':False, 'message':'Tarea no encontrada'}),404
+
+    except Exception as e:
+        return jsonify({'ok':False, 'message':str(e)}),500
+
+#crear una tarea
+@app.route("/api/tareas", methods=['POST'])
+def crear_tarea():
+    try:
+        payload=request.get_json()
+
+        #validar que el campo titulo este presente
+        if not payload.get('titulo'):
+            return jsonify({'ok':False, 'message':'El campo titulo es requerido'}),400
+        
+        nueva_tarea=Tarea(titulo=payload['titulo'],
+                          descripcion=payload.get('descripcion'))
+
+        db.session.add(nueva_tarea)
+        db.session.commit()
+        return jsonify({'ok':True, 'message':'Tarea creada','data':nueva_tarea.to_dict()}),201
+
+    except Exception as e:
+        return jsonify({'ok':False, 'message':str(e)}),500
     
-    #importar rutas
-    app.register_blueprint(auth_bp)
-    app.register_blueprint(tareas_bp)
+#actualizar una tarea
+@app.route("/api/tareas/<int:id>", methods=['PUT'])
+def actualizar_tarea(id):
+    try:
+        payload=request.get_json()
+        tarea=Tarea.query.get(id)
 
-    return app
+        #tarea no encontrada
+        if tarea is None:
+            return jsonify({'ok':False, 'message':'Tarea no encontrada'}),404
+        
+        #tarea encontrada, actualizar campos
+        if tarea:
+            tarea.titulo=payload.get('titulo', tarea.titulo)
+            tarea.completo=payload.get('completo', tarea.completo)
+            db.session.commit()
+            return jsonify({'ok':True, 'message':'Tarea actualizada','data':tarea.to_dict()})
+        else:
+            return jsonify({'ok':False, 'message':'Tarea no encontrada'}),404
+
+    except Exception as e:
+        return jsonify({'ok':False, 'message':str(e)}),500
+    
+#eliminar una tarea
+@app.route("/api/tareas/<int:id>", methods=['DELETE'])
+def eliminar_tarea(id):
+    try:
+        tarea=Tarea.query.get(id)
+
+        #tarea no encontrada
+        if tarea is None:
+            return jsonify({'ok':False, 'message':'Tarea no encontrada'}),404
+        
+        #tarea encontrada, eliminar
+        db.session.delete(tarea)
+        db.session.commit()
+        return jsonify({'ok':True, 'message':'Tarea eliminada'})
+
+    except Exception as e:
+        return jsonify({'ok':False, 'message':str(e)}),500
+
+#crear de usuarios
+@app.route("/api/auth/registro", methods=['POST'])
+def registro():
+    try:
+        payload=request.get_json()
+        email=payload.get('email')
+        password=payload.get('password')
+
+        if not payload.get('nombre'):
+            return jsonify({'ok':False, 'message':'El campo nombre es requerido'}),400
+        
+        
+        #validar que email y password esten presentes
+        if not email or not password:
+            return jsonify({'ok':False, 'message':'Email y password son requeridos'}),400
+        
+        #buscar usuario por email
+        usuario=Usuario.query.filter_by(email=email).first()
+
+        #validar que el usuario exista y la contraseña sea correcta
+        if usuario and usuario.password==password:
+            return jsonify({'ok':True, 'message':'Login exitoso','data':usuario.to_dict()})
+        else:
+            return jsonify({'ok':False, 'message':'Credenciales inválidas'}),401
+
+    except Exception as e:
+        return jsonify({'ok':False, 'message':str(e)}),500
+
+"""
+@app.route("/")
+#Crear ENDPOINTS
+def hello():
+    return {
+        'message':'hola mundo'
+    }
+
+#simulacion_bd
+tareas=[
+    {'id':1,'titulo':'Comprar mouse','completo':False, },
+    {'id':2,'titulo':'Facturar mouse','completo':True}
+]
+
+#ver tareas
+@app.route("/api/tareas")
+def tareas_hechas():
+    return jsonify({'data':tareas, 'ok':True})
+
+#ver una tarea
+@app.route("/api/tareas/<int:id>")
+def ver_tarea(id):
+    for tarea in tareas:
+        if tarea['id']==id:
+            return jsonify({'ok':True, 'data':tarea})
+        
+    return jsonify({'message':'Tarea no encontrada'}),404
+
+#crear una tarea
+@app.route("/api/tareas", methods=['POST'])
+def crear_tarea():
+    payload=request.get_json()
+    nueva_tarea={
+        'id':len(tareas)+1,
+        'titulo':payload['titulo'],
+        'completo':False
+    }
+    tareas.append(nueva_tarea)
+    return jsonify({'ok':True, 'message':'Tarea creada','data':nueva_tarea}),201
+
+#actualizar una tarea
+@app.route("/api/tareas/<int:id>", methods=['PUT'])
+def actualizar_tarea(id):
+    payload=request.get_json()
+    for tarea in tareas:
+        if tarea['id']==id:
+            tarea['titulo']=payload.get('titulo', tarea['titulo'])
+            tarea['completo']=payload.get('completo', tarea['completo'])
+            return jsonify({'ok':True, 'message':'Tarea actualizada','data':tarea})
+        
+    return jsonify({'ok':False, 'message':'Tarea no encontrada'}),404
+
+
+#eliminar una tarea
+@app.route("/api/tareas/<int:id>", methods=['DELETE'])
+def eliminar_tarea(id):
+    for tarea in tareas:
+        if tarea['id']==id:
+            tareas.remove(tarea)
+            return jsonify({'ok':True, 'message':'Tarea eliminada'})
+        
+    return jsonify({'message':'Tarea no encontrada'}),404
+
+#iniciar un servidor
+#debug=True es modo desarrollo
+"""
 
 if __name__=="__main__":
-    app=create_app("development")
+
+
+    """
+    Esta sección queda comentada porque ahora usamos FLASK-MIGRATE para manejar las migraciones de la base de datos, lo que nos permite crear y actualizar las tablas sin necesidad de hacerlo manualmente cada vez que cambiamos el modelo.
+    #crear tablas
+    with app.app_context():
+        db.create_all()
+        print("Base de datos creada")
+        print("Tablas creadas")
+    """
     app.run(debug=True)
